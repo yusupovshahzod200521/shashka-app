@@ -1,4 +1,4 @@
-/* Shashka — interfeys: bosh ekran, botga qarshi, Firebase onlayn (tasodifiy raqib va nikneym bilan topish). */
+/* Shashka — oflayn interfeys: bosh ekran va robotga qarshi o‘yin. */
 (function () {
   'use strict';
 
@@ -15,11 +15,6 @@
   var fxLayer = $('fxLayer');
   var setupModal = $('setupModal');
   var settingsModal = $('settingsModal');
-  var searchModal = $('searchModal');
-  var playersModal = $('playersModal');
-  var inviteModal = $('inviteModal');
-  var onlineErrorModal = $('onlineErrorModal');
-  var nicknameModal = $('nicknameModal');
   var rulesModal = $('rulesModal');
   var choiceModal = $('choiceModal');
   var resultModal = $('resultModal');
@@ -51,8 +46,6 @@
 
   var STORAGE_PREFS = 'shashka_prefs_v1';
   var STORAGE_SCORE = 'shashka_score_v1';
-  var STORAGE_NICKNAME = 'shashka_nickname_v1';
-  var STORAGE_UID = 'shashka_uid_v1';
   var CROWN_PATH = '<path fill="currentColor" d="M2.8 8.1a1 1 0 0 1 1.55-.44L7.6 10.2l3.56-5.34a1 1 0 0 1 1.68 0l3.56 5.34 3.25-2.54a1 1 0 0 1 1.6 1.02l-1.9 9.32H4.65L2.72 9.1a1 1 0 0 1 .08-1zm2.8 11.4h13.6v1.8H5.6v-1.8z"/>';
   var CROWN_SVG = '<svg class="crown" viewBox="0 0 24 24" aria-hidden="true">' + CROWN_PATH + '</svg>';
 
@@ -209,52 +202,19 @@
   var backButtonBound = false;
 
   function applyTheme() {
-    var root = document.documentElement;
-    var prefersDark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-    var scheme = prefersDark ? 'dark' : 'light';
-    if (tg && (tg.colorScheme === 'dark' || tg.colorScheme === 'light')) scheme = tg.colorScheme;
-    root.dataset.theme = scheme;
-
     var meta = document.querySelector('meta[name="theme-color"]');
-    var p = tg && tg.themeParams;
-    if (p && p.bg_color) {
-      var setVar = function (name, value) {
-        if (typeof value === 'string' && value) root.style.setProperty(name, value);
-      };
-      setVar('--tg-bg', p.bg_color);
-      setVar('--tg-card', p.secondary_bg_color || p.section_bg_color || p.bg_color);
-      setVar('--tg-text', p.text_color || (scheme === 'dark' ? '#ffffff' : '#111111'));
-      setVar('--tg-hint', p.hint_color || p.subtitle_text_color || (scheme === 'dark' ? '#9aa7b8' : '#66707c'));
-      setVar('--tg-button', p.button_color || (scheme === 'dark' ? '#e8ac4f' : '#2f7bd8'));
-      setVar('--tg-button-text', p.button_text_color || (scheme === 'dark' ? '#241704' : '#ffffff'));
-      root.dataset.tg = '1';
-      if (meta) meta.setAttribute('content', p.bg_color);
-      try {
-        if (tg.setHeaderColor) tg.setHeaderColor(p.bg_color);
-        if (tg.setBackgroundColor) tg.setBackgroundColor(p.bg_color);
-      } catch (e) { /* eski versiyalarda bo'lmasligi mumkin */ }
-    } else {
-      root.dataset.tg = '0';
-      if (meta) meta.setAttribute('content', scheme === 'dark' ? '#0b1118' : '#f2eee5');
+    if (meta) meta.setAttribute('content', '#0b1118');
+    if (tg) {
+      try { if (tg.setHeaderColor) tg.setHeaderColor('#0b1118'); } catch (e) {}
+      try { if (tg.setBackgroundColor) tg.setBackgroundColor('#0b1118'); } catch (e) {}
     }
   }
 
   function initTelegram() {
     applyTheme();
-
-    if (window.matchMedia) {
-      var mq = window.matchMedia('(prefers-color-scheme: dark)');
-      var onSchemeChange = function () {
-        if (!tg || !tg.colorScheme) applyTheme();
-      };
-      if (mq.addEventListener) mq.addEventListener('change', onSchemeChange);
-      else if (mq.addListener) mq.addListener(onSchemeChange);
-    }
-
     if (!tg) return;
     try { tg.ready(); } catch (e) {}
     try { tg.expand(); } catch (e) {}
-    try { tg.onEvent('themeChanged', applyTheme); } catch (e) {}
 
     if (tg.BackButton && !backButtonBound) {
       backButtonBound = true;
@@ -300,19 +260,14 @@
     syncBackButton();
   }
 
+  function closeModalIfOpen(el) {
+    if (el && modalStack.indexOf(el) !== -1) closeModal(el);
+  }
+
   function closeTopModal() {
     var el = modalStack[modalStack.length - 1];
     if (!el) return;
     if (el === choiceModal) { closeChoiceModal(); return; }
-    if (el === nicknameModal) {
-      if (nicknameFirstTime) saveNicknameFromModal();
-      else closeModal(nicknameModal);
-      return;
-    }
-    if (el === searchModal) { cancelOnlineSearch(); return; }
-    if (el === playersModal) { cancelPendingInvite(true); closeModal(playersModal); return; }
-    if (el === inviteModal) { declineInvite(); return; }
-    if (el === onlineErrorModal) { handleOnlineErrorAction(); return; }
     closeModal(el);
   }
 
@@ -393,17 +348,10 @@
   function zeroCounters() { return { quietPlies: 0, threeVsOneMoves: 0 }; }
 
   var state = {
-    mode: 'bot', // 'bot' | 'online'
     board: C.createInitialBoard(),
     turn: C.WHITE,
     humanSide: C.WHITE,
-    mySide: C.WHITE,
     level: prefs.level,
-    names: { white: 'Siz', black: 'Bot' },
-    onlineGameId: '',
-    onlineSeq: 0,
-    onlineOppUid: '',
-    onlineOppName: '',
     counters: zeroCounters(),
     repetitions: {},
     repetitionKey: '',
@@ -420,7 +368,7 @@
     animating: false,
     botThinking: false,
     gameId: 0,
-    searchSeq: 0,
+    aiSeq: 0,
     resultRecorded: false,
     finishedResult: null,
     scoreBeforeResult: null,
@@ -436,9 +384,7 @@
   var clockTimer = null;
 
   function turnIsMine() {
-    if (!state.gameActive) return false;
-    if (state.mode === 'online') return state.turn === state.mySide;
-    return state.turn === state.humanSide;
+    return state.gameActive && state.turn === state.humanSide;
   }
 
   function isHumanTurn() {
@@ -450,30 +396,12 @@
   }
 
   function seatInfo() {
-    if (state.mode === 'online') {
-      return {
-        bottomSide: C.WHITE, topSide: C.BLACK,
-        bottomName: (state.names && state.names.white) || '1-o‘yinchi',
-        topName: (state.names && state.names.black) || '2-o‘yinchi',
-        bottomMe: state.mySide === C.WHITE,
-        topMe: state.mySide === C.BLACK
-      };
-    }
     var human = state.humanSide || C.WHITE;
     return {
       bottomSide: human, topSide: -human,
       bottomName: 'Siz', topName: 'Bot',
       bottomMe: true, topMe: false
     };
-  }
-
-  function sideName(side) {
-    if (state.mode === 'online') {
-      return side === C.WHITE
-        ? ((state.names && state.names.white) || '1-o‘yinchi')
-        : ((state.names && state.names.black) || '2-o‘yinchi');
-    }
-    return side === state.humanSide ? 'Siz' : 'Bot';
   }
 
   function computeResult() {
@@ -603,7 +531,6 @@
 
   function resultInfo(result) {
     var r = result || state.result || {};
-    var mode = state.mode;
     if (r.winner === 0) {
       var dtext = drawText(r);
       return {
@@ -612,27 +539,20 @@
         share: 'Shashkada durang o‘ynadik! 🤝'
       };
     }
-    var my = mode === 'online' ? state.mySide : state.humanSide;
-    var oppName = mode === 'online'
-      ? ((state.names && state.names[my === C.WHITE ? 'black' : 'white']) || 'Raqib')
-      : 'Bot';
-    if (r.winner === my) {
-      var winText = mode === 'online' ? oppName + 'ni yutdingiz.' : 'Ajoyib! Botni yutdingiz.';
-      if (r.reason === 'timeout') winText = 'Raqibning vaqti tugadi.';
-      else if (r.reason === 'disconnect' || r.reason === 'left') winText = 'Raqib o‘yindan chiqdi.';
-      else if (r.reason === 'no_moves' || r.reason === 'no_pieces') winText = 'Raqibning yurishlari qolmadi.';
+    if (r.winner === state.humanSide) {
+      var winText = 'Ajoyib! Botni yutdingiz.';
+      if (r.reason === 'timeout') winText = 'Botning vaqti tugadi.';
+      else if (r.reason === 'no_moves' || r.reason === 'no_pieces') winText = 'Botning yurishlari qolmadi.';
       return {
         kind: 'win', icon: '🏆', title: 'G‘alaba!', eyebrow: 'Tabriklaymiz',
         text: winText, status: 'G‘alaba! ' + winText,
-        share: 'Men shashkada g‘alaba qozondim! 🏆'
+        share: 'Men shashkada robotni yutdim! 🏆'
       };
     }
     var loseText;
     if (r.reason === 'timeout') loseText = 'Vaqtingiz tugadi.';
     else if (r.reason === 'no_moves' || r.reason === 'no_pieces') loseText = 'Yurishlaringiz qolmadi — keyingi safar omad!';
-    else if (r.reason === 'left' || r.reason === 'disconnect') loseText = 'O‘yin yakunlandi.';
-    else if (mode === 'online') loseText = oppName + ' kuchliroq chiqdi. Yana urinib ko‘ring!';
-    else loseText = 'Bot kuchliroq chiqdi. Yana urinib ko‘ring!';
+    else loseText = 'Robot kuchliroq chiqdi. Yana urinib ko‘ring!';
     return {
       kind: 'lose', icon: '♟', title: 'Mag‘lubiyat', eyebrow: 'O‘yin tugadi',
       text: loseText, status: 'Mag‘lubiyat. ' + loseText,
@@ -664,29 +584,20 @@
 
   function updateStatus() {
     if (!state.gameActive) {
-      setStatus('Yangi o‘yin rejimini tanlang.');
+      setStatus('Robot bilan o‘ynash uchun tugmani bosing.');
       return;
     }
     if (state.result.over) {
       setStatus(resultInfo(state.result).status, { alert: true });
       return;
     }
-    if (state.mode === 'online' && online.connectionLost) {
-      setStatus('Internet aloqasi uzildi.', { alert: true });
-      return;
-    }
     if (state.animating) {
       var mineMoving = turnIsMine();
-      setStatus(mineMoving ? 'Yurish bajarilmoqda…' : 'Raqib yurmoqda…', { thinking: !mineMoving });
+      setStatus(mineMoving ? 'Yurish bajarilmoqda…' : 'Robot yurmoqda…', { thinking: !mineMoving });
       return;
     }
     if (!isHumanTurn()) {
-      if (state.mode === 'online') {
-        var opp = (state.names && state.names[state.mySide === C.WHITE ? 'black' : 'white']) || 'Raqib';
-        setStatus(opp + ' navbati…', { thinking: true });
-      } else {
-        setStatus(state.botThinking ? 'Bot o‘ylayapti…' : 'Botning navbati…', { thinking: state.botThinking });
-      }
+      setStatus(state.botThinking ? 'Robot o‘ylayapti…' : 'Robotning navbati…', { thinking: state.botThinking });
       return;
     }
     if (state.selected !== null) {
@@ -735,8 +646,6 @@
     }
     $('boardThemeChip').textContent = prefs.theme === 'dark' ? 'To‘q mavzu' : 'Klassik yog‘och';
     updateHomeStats();
-    syncProfileUI();
-    renderOnlineCount();
   }
 
   function captureCountBy(side) {
@@ -794,41 +703,24 @@
       } else if (turnIsMine()) {
         pill.classList.add('you');
         pillText = 'Sizning navbatingiz';
-      } else if (state.mode === 'online') {
-        pill.classList.add('bot');
-        pillText = 'Raqib navbati';
       } else {
         pill.classList.add('bot');
-        pillText = state.botThinking ? 'Bot o‘ylayapti' : 'Bot navbati';
+        pillText = state.botThinking ? 'Robot o‘ylayapti' : 'Robot navbati';
       }
     }
     $('turnPillText').textContent = pillText;
 
-    var chipText;
-    if (state.mode === 'online') chipText = 'Onlayn';
-    else chipText = (LEVEL_INFO[state.level] || LEVEL_INFO.normal).chip;
-    $('modeChip').textContent = chipText;
-
-    var displayHuman = state.mode === 'online'
-      ? state.mySide
-      : (state.gameActive ? state.humanSide : C.WHITE);
-    if (state.mode === 'online') {
-      $('sideLabel').textContent = displayHuman === C.WHITE ? 'Oq (siz)' : 'Qora (siz)';
-      var oppName = (state.names && state.names[displayHuman === C.WHITE ? 'black' : 'white']) || 'Raqib';
-      $('levelLabel').textContent = oppName;
-    } else {
-      var info = LEVEL_INFO[state.level] || LEVEL_INFO.normal;
-      $('sideLabel').textContent = displayHuman === C.WHITE ? 'Oq' : 'Qora';
-      $('levelLabel').textContent = info.label + ' bot';
-    }
+    var info = LEVEL_INFO[state.level] || LEVEL_INFO.normal;
+    $('modeChip').textContent = info.chip;
+    var displayHuman = state.gameActive ? state.humanSide : C.WHITE;
+    $('sideLabel').textContent = displayHuman === C.WHITE ? 'Oq' : 'Qora';
+    $('levelLabel').textContent = info.label + ' bot';
     $('moveCount').textContent = String(state.moveCount || 0);
 
-    var canUndo = state.gameActive && !state.animating && state.mode === 'bot' && state.humanMovesMade > 0;
+    var canUndo = state.gameActive && !state.animating && state.humanMovesMade > 0;
     $('undoBtn').disabled = !canUndo;
-    var canHint = state.gameActive && !state.result.over && !state.animating && !state.botThinking
-      && state.mode === 'bot' && isHumanTurn();
+    var canHint = state.gameActive && !state.result.over && !state.animating && !state.botThinking && isHumanTurn();
     $('hintBtn').disabled = !canHint;
-    $('restartBtn').hidden = state.mode === 'online';
     boardEl.setAttribute('aria-busy', (state.animating || state.botThinking) ? 'true' : 'false');
 
     updateClocks();
@@ -842,74 +734,33 @@
 
   /* --------------------------- Yurishlarni qo'llash --------------------------- */
 
-  function timerLabelForSeconds(seconds) {
-    if (seconds === 180) return '3 daqiqa';
-    if (seconds === 300) return '5 daqiqa (Blits)';
-    return 'Cheksiz';
-  }
-
-  function timerSecondsFromPref(value) {
-    var info = TIMER_INFO[value] || TIMER_INFO.unlimited;
-    return info.seconds;
-  }
-
-  function resetClockForNewGame(overrideSeconds) {
+  function resetClockForNewGame() {
     var info = TIMER_INFO[prefs.timer] || TIMER_INFO.unlimited;
-    var seconds = typeof overrideSeconds === 'number' ? overrideSeconds : info.seconds;
-    var label = typeof overrideSeconds === 'number' ? timerLabelForSeconds(seconds) : info.label;
+    var seconds = info.seconds;
     state.clock = {
       enabled: seconds > 0,
       initialMs: seconds * 1000,
       whiteMs: seconds * 1000,
       blackMs: seconds * 1000,
       lastTs: Date.now(),
-      label: label
+      label: info.label
     };
   }
 
-  function beginGame(mode, cfg) {
-    cfg = cfg || {};
+  function beginGame() {
     cancelAnimation();
     closeChoiceModal();
     if (modalStack.indexOf(setupModal) !== -1) closeModal(setupModal);
     if (modalStack.indexOf(resultModal) !== -1) closeModal(resultModal);
-    if (modalStack.indexOf(searchModal) !== -1) closeModal(searchModal);
-    if (modalStack.indexOf(playersModal) !== -1) closeModal(playersModal);
-    if (modalStack.indexOf(inviteModal) !== -1) closeModal(inviteModal);
-    if (modalStack.indexOf(onlineErrorModal) !== -1) closeModal(onlineErrorModal);
 
     state.gameId++;
-    state.searchSeq++;
+    state.aiSeq++;
     pendingAI = null;
     state.botThinking = false;
     state.animating = false;
 
-    state.mode = mode === 'online' ? 'online' : 'bot';
-    if (state.mode === 'bot') {
-      state.humanSide = resolveHumanSide();
-      state.mySide = state.humanSide;
-      state.level = prefs.level;
-      state.names = {
-        white: state.humanSide === C.WHITE ? 'Siz' : 'Bot',
-        black: state.humanSide === C.BLACK ? 'Siz' : 'Bot'
-      };
-      state.onlineGameId = '';
-      state.onlineSeq = 0;
-      state.onlineOppUid = '';
-      state.onlineOppName = '';
-    } else {
-      state.mySide = cfg.mySide === C.BLACK ? C.BLACK : C.WHITE;
-      state.humanSide = state.mySide;
-      state.names = {
-        white: (cfg.names && cfg.names.white) || '1-o‘yinchi',
-        black: (cfg.names && cfg.names.black) || '2-o‘yinchi'
-      };
-      state.onlineGameId = cfg.gameId || '';
-      state.onlineSeq = Number(cfg.seq) || 0;
-      state.onlineOppUid = cfg.opponentUid || '';
-      state.onlineOppName = cfg.opponentName || '';
-      state.level = 'normal';
-    }
+    state.humanSide = resolveHumanSide();
+    state.level = prefs.level;
 
     state.board = C.createInitialBoard();
     state.turn = C.WHITE;
@@ -930,21 +781,17 @@
     state.finishedResult = null;
     state.scoreBeforeResult = null;
     state.history = [];
-    resetClockForNewGame(state.mode === 'online' ? (typeof cfg.timerSeconds === 'number' ? cfg.timerSeconds : 0) : undefined);
-    if (state.mode === 'online' && typeof cfg.whiteMs === 'number' && typeof cfg.blackMs === 'number') {
-      state.clock.whiteMs = cfg.whiteMs;
-      state.clock.blackMs = cfg.blackMs;
-    }
+    resetClockForNewGame();
     state.history.push(snapshot());
 
     enterGameView();
     updateUI();
 
-    if (state.mode === 'bot' && prefs.color === 'random') {
+    if (prefs.color === 'random') {
       showToast('Siz ' + (state.humanSide === C.WHITE ? 'oq' : 'qora') + ' donalar bilan o‘ynaysiz.', 1700);
     }
 
-    if (!state.result.over && state.mode === 'bot' && state.turn !== state.humanSide) {
+    if (!state.result.over && state.turn !== state.humanSide) {
       scheduleAIMove(420);
     }
   }
@@ -963,7 +810,7 @@
       isCapture: move.isCapture, promote: move.promote
     };
     state.hintMove = null;
-    if (state.mode === 'bot' && mover === state.humanSide) state.humanMovesMade++;
+    if (mover === state.humanSide) state.humanMovesMade++;
     state.moveCount++;
     state.legalMoves = C.generateMoves(state.board, state.turn);
     state.result = computeResult();
@@ -978,51 +825,34 @@
     $('resultEyebrow').textContent = info.eyebrow || 'O‘yin tugadi';
     $('resultModalTitle').textContent = info.title;
     $('resultModalText').textContent = info.text;
-
-    var isOnline = state.mode === 'online';
-    var opponentLeft = isOnline && (state.finishedResult.reason === 'disconnect' || state.finishedResult.reason === 'left');
-    var againBtn = $('resultAgainBtn');
-    againBtn.hidden = opponentLeft;
-    var againLabel = isOnline ? 'Yana o‘ynash' : 'Qayta o‘ynash';
-    var againSpan = againBtn.querySelector('span');
-    if (againSpan) againSpan.textContent = againLabel;
-
-    var homeLabel = isOnline ? 'Bosh menyuga qaytish' : 'Bosh ekran';
-    var homeSpan = $('resultHomeBtn').querySelector('span');
-    if (homeSpan) homeSpan.textContent = homeLabel;
   }
 
   function finishGameIfNeeded() {
     if (!state.result.over || state.resultRecorded) return;
     state.resultRecorded = true;
     state.finishedResult = Object.assign({}, state.result);
-    if (state.mode === 'online' && !online.applyingRemoteFinish) broadcastOnlineFinished();
 
     var kind = null;
-    var countStats = state.mode === 'bot' || state.mode === 'online';
-    if (countStats) {
-      state.scoreBeforeResult = {
-        wins: score.wins, losses: score.losses, draws: score.draws,
-        streak: score.streak, best: score.best
-      };
-      var my = state.mode === 'online' ? state.mySide : state.humanSide;
-      if (state.result.winner === my) {
-        score.wins++;
-        score.streak++;
-        if (score.streak > score.best) score.best = score.streak;
-        kind = 'wins';
-      } else if (state.result.winner === 0) {
-        score.draws++;
-        score.streak = 0;
-        kind = 'draws';
-      } else {
-        score.losses++;
-        score.streak = 0;
-        kind = 'losses';
-      }
-      saveScore();
-      updateHomeStats();
+    state.scoreBeforeResult = {
+      wins: score.wins, losses: score.losses, draws: score.draws,
+      streak: score.streak, best: score.best
+    };
+    if (state.result.winner === state.humanSide) {
+      score.wins++;
+      score.streak++;
+      if (score.streak > score.best) score.best = score.streak;
+      kind = 'wins';
+    } else if (state.result.winner === 0) {
+      score.draws++;
+      score.streak = 0;
+      kind = 'draws';
+    } else {
+      score.losses++;
+      score.streak = 0;
+      kind = 'losses';
     }
+    saveScore();
+    updateHomeStats();
 
     updateChrome();
     if (kind) bumpScore(kind);
@@ -1066,7 +896,7 @@
       state.legalMoves = [];
       state.selected = null;
       state.selectedMoves = [];
-      state.searchSeq++;
+      state.aiSeq++;
       pendingAI = null;
       state.botThinking = false;
       state.hintMove = null;
@@ -1166,8 +996,7 @@
     originCell.classList.remove('anim-origin');
   }
 
-  function performMove(move, opts) {
-    opts = opts || {};
+  function performMove(move) {
     if (!move || state.animating) return;
     var token = ++animationToken;
     var gameId = state.gameId;
@@ -1187,22 +1016,13 @@
       if (token !== animationToken || gameId !== state.gameId) return;
       applyGameMove(move, mover);
       state.animating = false;
-      if (state.mode === 'online') {
-        if (opts.remote) {
-          if (typeof opts.seq === 'number') state.onlineSeq = Math.max(state.onlineSeq, opts.seq);
-        } else {
-          state.onlineSeq++;
-          pushOnlineSnapshot();
-        }
-      }
       updateUI();
       if (state.result.over) {
         finishGameIfNeeded();
         updateChrome();
-      } else if (state.mode === 'bot' && state.turn !== state.humanSide) {
+      } else if (state.turn !== state.humanSide) {
         scheduleAIMove();
       }
-      drainOnlineQueue();
     });
   }
 
@@ -1247,7 +1067,7 @@
 
   function fallbackAI(p) {
     window.setTimeout(function () {
-      if (!p || p.gameId !== state.gameId || p.seq !== state.searchSeq) return;
+      if (!p || p.gameId !== state.gameId || p.seq !== state.aiSeq) return;
       var res = null;
       try {
         res = C.findBestMove(state.board.slice(), state.turn, {
@@ -1264,18 +1084,18 @@
 
   function scheduleAIMove(delayMs) {
     if (!state.gameActive || state.result.over || state.animating) return;
-    if (state.mode !== 'bot' || state.turn === state.humanSide || state.botThinking) return;
+    if (state.turn === state.humanSide || state.botThinking) return;
 
     var gameId = state.gameId;
-    var seq = ++state.searchSeq;
+    var seq = ++state.aiSeq;
     state.botThinking = true;
     updateChrome();
 
     var delay = typeof delayMs === 'number' ? delayMs : 340;
     window.setTimeout(function () {
-      if (gameId !== state.gameId || seq !== state.searchSeq) return;
+      if (gameId !== state.gameId || seq !== state.aiSeq) return;
       if (!state.gameActive || state.result.over || state.animating) return;
-      if (state.mode !== 'bot' || state.turn === state.humanSide) return;
+      if (state.turn === state.humanSide) return;
 
       var payload = {
         id: seq,
@@ -1325,9 +1145,9 @@
   }
 
   function handleAIResult(res, gameId, seq) {
-    if (gameId !== state.gameId || seq !== state.searchSeq) return;
+    if (gameId !== state.gameId || seq !== state.aiSeq) return;
     if (!state.gameActive || state.result.over || state.animating) return;
-    if (state.mode !== 'bot' || state.turn === state.humanSide) return;
+    if (state.turn === state.humanSide) return;
 
     var candidate = res && res.move ? res.move : null;
     var move = findLegalMove(candidate);
@@ -1345,7 +1165,7 @@
     }
 
     state.botThinking = false;
-    performMove(move, {});
+    performMove(move);
   }
 
   /* ------------------------------- Inson yurishi ------------------------------- */
@@ -1376,7 +1196,7 @@
     state.selectedMoves = [];
     state.hintMove = null;
     haptic(move.isCapture ? 'medium' : 'light');
-    performMove(move, {});
+    performMove(move);
   }
 
   function onCellClick(index) {
@@ -1397,8 +1217,7 @@
     }
 
     var piece = state.board[index];
-    var mySideForClick = state.mode === 'online' ? state.mySide : state.humanSide;
-    var own = piece !== 0 && (piece > 0 ? C.WHITE : C.BLACK) === mySideForClick;
+    var own = piece !== 0 && (piece > 0 ? C.WHITE : C.BLACK) === state.humanSide;
 
     if (own) {
       if (state.selected === index) {
@@ -1427,10 +1246,9 @@
 
   function undoMove() {
     if (!state.gameActive || state.animating) return;
-    if (state.mode !== 'bot') return;
     if (state.humanMovesMade === 0) return;
 
-    state.searchSeq++;
+    state.aiSeq++;
     pendingAI = null;
     state.botThinking = false;
     if (choiceModal.classList.contains('show')) closeChoiceModal();
@@ -1454,7 +1272,7 @@
       state.history.pop();
     }
     if (!snap) {
-      beginGame('bot');
+      beginGame();
       return;
     }
 
@@ -1476,7 +1294,6 @@
 
   function requestHint() {
     if (!state.gameActive || state.result.over || state.animating || state.botThinking) return;
-    if (state.mode !== 'bot') return;
     if (!isHumanTurn()) return;
 
     var gid = state.gameId;
@@ -1536,8 +1353,7 @@
     var r = state.finishedResult || state.result;
     if (!r || !r.over) return;
     var info = resultInfo(r);
-    var modeLabel = state.mode === 'online' ? 'Onlayn o‘yin' : 'Botga qarshi';
-    var text = info.share + ' (' + modeLabel + ')';
+    var text = info.share + ' (Robotga qarshi)';
     openTelegramShare(appBaseUrl(), text);
     haptic('select');
     SoundFX.select();
@@ -1563,8 +1379,7 @@
   }
 
   function goHome() {
-    if (state.mode === 'online' || online.activeGame || online.gameRef) leaveOnlineForHome();
-    state.searchSeq++;
+    state.aiSeq++;
     pendingAI = null;
     state.botThinking = false;
     cancelAnimation();
@@ -1573,15 +1388,11 @@
     state.selectedMoves = [];
     state.hintMove = null;
     state.gameId++;
-    if (modalStack.indexOf(resultModal) !== -1) closeModal(resultModal);
-    if (modalStack.indexOf(choiceModal) !== -1) closeChoiceModal();
-    if (modalStack.indexOf(setupModal) !== -1) closeModal(setupModal);
-    if (modalStack.indexOf(searchModal) !== -1) closeModal(searchModal);
-    if (modalStack.indexOf(playersModal) !== -1) closeModal(playersModal);
-    if (modalStack.indexOf(inviteModal) !== -1) closeModal(inviteModal);
-    if (modalStack.indexOf(onlineErrorModal) !== -1) closeModal(onlineErrorModal);
-    if (modalStack.indexOf(settingsModal) !== -1) closeModal(settingsModal);
-    state.mode = 'bot';
+    closeModalIfOpen(resultModal);
+    closeChoiceModal();
+    closeModalIfOpen(setupModal);
+    closeModalIfOpen(settingsModal);
+
     state.board = C.createInitialBoard();
     state.turn = C.WHITE;
     state.result = { over: false, winner: 0, draw: false, reason: null };
@@ -1589,12 +1400,7 @@
     state.moveCount = 0;
     state.humanMovesMade = 0;
     state.legalMoves = [];
-    state.onlineGameId = '';
-    state.onlineSeq = 0;
-    state.onlineOppUid = '';
-    state.onlineOppName = '';
     state.clock = { enabled: false, initialMs: 0, whiteMs: 0, blackMs: 0, lastTs: 0, label: 'Cheksiz' };
-    refreshPresence();
     showHomeView();
     renderBoard();
     updateChrome();
@@ -1603,1312 +1409,8 @@
   function restartCurrentGame() {
     SoundFX.unlock();
     haptic('light');
-    if (state.mode === 'online') return;
-    if (modalStack.indexOf(resultModal) !== -1) closeModal(resultModal);
-    beginGame('bot');
-  }
-
-  /* -------------------------- Firebase onlayn o‘yin -------------------------- */
-
-  var ONLINE_NOT_READY_TEXT = 'Onlayn rejim hali ulanmagan (firebase-config.js ni to‘ldiring)';
-  var PAIR_TIMEOUT_MS = 15000;
-  var PRESENCE_GRACE_MS = 4000;
-  var INVITE_TIMEOUT_MS = 20000;
-
-  var playerUid = '';
-  var nickname = '';
-  var storedNickname = '';
-  var nicknameFirstTime = false;
-  var suggestedNickname = '';
-  var firebaseDb = null;
-  var onlineConfigured = false;
-  var onlineErrorAction = 'close';
-  var onlineErrorKind = '';
-  var pendingOnlineAction = null;
-  var pendingOnlineActionTimer = null;
-
-  var online = {
-    uid: '',
-    connected: false,
-    everConnected: false,
-    connectionLost: false,
-    players: {},
-    playerCount: 0,
-    onlineRef: null,
-    presenceRef: null,
-    infoRef: null,
-    incomingRef: null,
-    incomingHandler: null,
-    invitesMap: {},
-    incomingInvite: null,
-    matchRef: null,
-    matchHandler: null,
-    searching: false,
-    searchTimer: null,
-    searchStartedAt: 0,
-    searchToken: 0,
-    enteringGame: false,
-    pendingInvite: null,
-    gameRef: null,
-    gameHandler: null,
-    latestGameData: null,
-    applyingRemoteFinish: false,
-    oppPresenceRef: null,
-    oppPresenceHandler: null,
-    oppGoneTimer: null,
-    activeGame: false,
-    playersLoaded: false
-  };
-
-  function storageGet(key) {
-    try { return window.localStorage.getItem(key) || ''; } catch (e) { return ''; }
-  }
-
-  function storageSet(key, value) {
-    try { window.localStorage.setItem(key, value); } catch (e) { /* jim */ }
-  }
-
-  function telegramUser() {
-    try {
-      return (tg && tg.initDataUnsafe && tg.initDataUnsafe.user) ? tg.initDataUnsafe.user : null;
-    } catch (e) { return null; }
-  }
-
-  function telegramFirstName() {
-    var u = telegramUser();
-    return u && u.first_name ? String(u.first_name).trim().slice(0, 20) : '';
-  }
-
-  function generateUid() {
-    var u = telegramUser();
-    if (u && u.id !== undefined && u.id !== null && String(u.id)) return String(u.id);
-    var saved = storageGet(STORAGE_UID);
-    if (saved && /^[a-zA-Z0-9_]+$/.test(saved)) return saved;
-    var rnd = 'b_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-    storageSet(STORAGE_UID, rnd);
-    return rnd;
-  }
-
-  function sanitizeKey(value) {
-    return String(value == null ? '' : value).replace(/[.#$\/\[\]]/g, '_');
-  }
-
-  function makeGameId(prefix, uid1, uid2) {
-    return prefix + '_' + sanitizeKey(uid1) + '_' + sanitizeKey(uid2) + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  }
-
-  function syncProfileUI() {
-    var name = nickname || suggestedNickname || 'O‘yinchi';
-    var nickEl = $('playerNickname');
-    if (nickEl) nickEl.textContent = name;
-    var avEl = $('playerAvatar');
-    if (avEl) avEl.textContent = name.trim().charAt(0).toUpperCase() || 'O';
-  }
-
-  function renderOnlineCount() {
-    var el = $('onlineCount');
-    if (!el) return;
-    el.textContent = String(onlineConfigured ? online.playerCount : 0);
-  }
-
-  function initProfile() {
-    playerUid = generateUid();
-    online.uid = playerUid;
-    storedNickname = String(storageGet(STORAGE_NICKNAME) || '').trim().slice(0, 20);
-    if (storedNickname.length < 2) storedNickname = '';
-    var first = telegramFirstName();
-    if (first.length >= 2) suggestedNickname = first;
-    else if (first.length === 1) suggestedNickname = first + ' o‘yinchi';
-    else suggestedNickname = 'O‘yinchi' + String(100 + Math.floor(Math.random() * 900));
-    nickname = storedNickname || suggestedNickname;
-    syncProfileUI();
-    renderOnlineCount();
-    if (storedNickname && onlineConfigState() === 'ready') initOnlineConnection();
-    if (!storedNickname) openNicknameModal(true);
-  }
-
-  function openNicknameModal(firstTime) {
-    nicknameFirstTime = !!firstTime;
-    $('nicknameError').hidden = true;
-    $('nicknameInput').value = firstTime ? (storedNickname || suggestedNickname) : nickname;
-    $('nicknameClose').hidden = !!firstTime && !storedNickname;
-    $('nicknameHint').textContent = firstTime
-      ? 'Telegramdagi ismingiz avtomatik taklif qilindi. O‘zingizga qulay nikneym tanlashingiz mumkin.'
-      : 'Yangi nikneym kiriting (2–20 ta belgi). U onlayn o‘yinchilar ro‘yxatida ko‘rinadi.';
-    openModal(nicknameModal);
-    window.setTimeout(function () {
-      try {
-        $('nicknameInput').focus();
-        if (firstTime) $('nicknameInput').select();
-      } catch (e) {}
-    }, 80);
-  }
-
-  function saveNicknameFromModal() {
-    var value = String($('nicknameInput').value || '').replace(/\s+/g, ' ').trim();
-    if (value.length < 2) {
-      $('nicknameError').textContent = 'Nikneym kamida 2 ta belgidan iborat bo‘lsin.';
-      $('nicknameError').hidden = false;
-      haptic('warning');
-      return;
-    }
-    if (value.length > 20) value = value.slice(0, 20);
-    nickname = value;
-    storedNickname = value;
-    storageSet(STORAGE_NICKNAME, value);
-    $('nicknameError').hidden = true;
-    syncProfileUI();
-    closeModal(nicknameModal);
-    if (onlineConfigured) {
-      updateNicknameOnline();
-      if (online.searching && firebaseDb) {
-        firebaseDb.ref('queue/' + online.uid).update({ name: nickname }).catch(function () {});
-      }
-      if (state.gameActive && state.mode === 'online') {
-        var key = state.mySide === C.WHITE ? 'white' : 'black';
-        state.names[key] = nickname;
-        updateChrome();
-      }
-    } else if (onlineConfigState() === 'ready') {
-      initOnlineConnection();
-    }
-    showToast('Nikneym saqlandi.', 1300);
-    haptic('select');
-    SoundFX.select();
-  }
-
-  function updateNicknameOnline() {
-    if (!onlineConfigured || !firebaseDb) return;
-    if (online.connected) {
-      firebaseDb.ref('online/' + online.uid).update({ name: nickname, timer: prefs.timer, ts: Date.now() }).catch(function () {});
-    }
-    firebaseDb.ref('players/' + online.uid).set({ name: nickname, updatedAt: Date.now() }).catch(function () {});
-  }
-
-  function onlineConfigState() {
-    var cfg = window.FIREBASE_CONFIG;
-    if (!cfg || typeof cfg !== 'object') return 'unconfigured';
-    var dbUrl = String(cfg.databaseURL || '').trim();
-    var apiKey = String(cfg.apiKey || '').trim();
-    var projectId = String(cfg.projectId || '').trim();
-    if (!dbUrl || !/^https?:\/\//i.test(dbUrl)) return 'unconfigured';
-    if (/PLACEHOLDER|YOUR_|CHANGE_ME/i.test(dbUrl + ' ' + apiKey + ' ' + projectId)) return 'unconfigured';
-    var fb = window.firebase;
-    if (!fb || typeof fb.initializeApp !== 'function' || typeof fb.database !== 'function') return 'sdk-missing';
-    return 'ready';
-  }
-
-  function closeModalIfOpen(el) {
-    if (el && modalStack.indexOf(el) !== -1) closeModal(el);
-  }
-
-  function showOnlineError(title, text, buttonLabel, action, kind) {
-    onlineErrorAction = action || 'close';
-    onlineErrorKind = kind || '';
-    if (onlineErrorKind === 'connection') online.connectionLost = true;
-    else if (state.mode === 'online' && !state.gameActive) online.connectionLost = false;
-    $('onlineErrorTitle').textContent = title;
-    $('onlineErrorText').textContent = text;
-    $('onlineErrorBtn').textContent = buttonLabel || 'Tushunarli';
-    openModal(onlineErrorModal);
-    haptic('warning');
-  }
-
-  function showOnlineNotConfigured() {
-    var cfgState = onlineConfigState();
-    if (cfgState === 'unconfigured') {
-      showOnlineError('Onlayn rejim hali ulanmagan', ONLINE_NOT_READY_TEXT, 'Tushunarli', 'close', 'not-configured');
-      showToast(ONLINE_NOT_READY_TEXT, 2600);
-    } else if (cfgState === 'sdk-missing') {
-      showOnlineError('Onlayn xizmat yuklanmadi', 'Firebase kutubxonasi yuklanmadi. Internetni tekshirib, sahifani yangilang.', 'Tushunarli', 'close', 'sdk');
-    } else {
-      showOnlineError('Internet aloqasi yo‘q', 'Internet aloqasi yo‘q yoki onlayn xizmatga ulanib bo‘lmadi. Internetni tekshirib, qayta urinib ko‘ring.', 'Tushunarli', 'close', 'connection');
-    }
-  }
-
-  function desiredOnlineStatus() {
-    if (online.searching) return 'busy';
-    if (state.gameActive && state.mode === 'online') return 'busy';
-    return 'free';
-  }
-
-  function refreshPresence() {
-    if (!onlineConfigured || !firebaseDb || !online.connected || !online.uid) return;
-    firebaseDb.ref('online/' + online.uid).update({
-      name: nickname,
-      status: desiredOnlineStatus(),
-      timer: prefs.timer,
-      ts: Date.now()
-    }).catch(function () {});
-  }
-
-  function setupPresenceConnection() {
-    if (!onlineConfigured || !firebaseDb || !online.uid) return;
-    var uid = online.uid;
-    online.presenceRef = firebaseDb.ref('online/' + uid);
-    online.presenceRef.onDisconnect().remove();
-    firebaseDb.ref('queue/' + uid).onDisconnect().remove();
-    firebaseDb.ref('matches/' + uid).onDisconnect().remove();
-    firebaseDb.ref('invites/' + uid).onDisconnect().remove();
-    if (online.pendingInvite && online.pendingInvite.ref) {
-      try { online.pendingInvite.ref.onDisconnect().remove(); } catch (e) {}
-    }
-    online.presenceRef.set({
-      uid: uid,
-      name: nickname,
-      status: desiredOnlineStatus(),
-      timer: prefs.timer,
-      ts: Date.now()
-    }).catch(function (err) { console.warn('Presence xatosi:', err); });
-  }
-
-  function initOnlineConnection() {
-    if (onlineConfigured) return;
-    if (!nickname || !playerUid) return;
-    if (onlineConfigState() !== 'ready') return;
-    try {
-      if (!window.firebase.apps || window.firebase.apps.length === 0) {
-        window.firebase.initializeApp(window.FIREBASE_CONFIG);
-      }
-      firebaseDb = window.firebase.database();
-      online.uid = playerUid;
-      onlineConfigured = true;
-    } catch (e) {
-      console.warn('Firebase ishga tushmadi:', e);
-      firebaseDb = null;
-      onlineConfigured = false;
-      return;
-    }
-
-    var uid = online.uid;
-    firebaseDb.ref('queue/' + uid).remove().catch(function () {});
-    firebaseDb.ref('matches/' + uid).remove().catch(function () {});
-    firebaseDb.ref('invites/' + uid).remove().catch(function () {});
-    firebaseDb.ref('players/' + uid).set({ name: nickname, updatedAt: Date.now() }).catch(function () {});
-
-    online.infoRef = firebaseDb.ref('.info/connected');
-    online.infoRef.on('value', function (snap) {
-      var connected = snap.val() === true;
-      var was = online.connected;
-      online.connected = connected;
-      if (connected) {
-        setupPresenceConnection();
-        if (was || online.everConnected) {
-          online.connectionLost = false;
-          if (onlineErrorModal.classList.contains('show') && onlineErrorKind === 'connection') {
-            closeModal(onlineErrorModal);
-            showToast('Aloqa tiklandi.', 1400);
-          }
-          if (state.mode === 'online' && state.gameActive) updateUI();
-        }
-        online.everConnected = true;
-        refreshPresence();
-        if (pendingOnlineAction) {
-          var action = pendingOnlineAction;
-          pendingOnlineAction = null;
-          clearTimeout(pendingOnlineActionTimer);
-          pendingOnlineActionTimer = null;
-          try { action(); } catch (e) { console.error(e); }
-        }
-      } else if (was || online.everConnected) {
-        handleOnlineDisconnect();
-      }
-    });
-
-    online.onlineRef = firebaseDb.ref('online');
-    online.onlineRef.on('value', function (snap) {
-      var val = snap.val() || {};
-      online.players = (val && typeof val === 'object') ? val : {};
-      online.playersLoaded = true;
-      var count = 0;
-      var keys = Object.keys(online.players);
-      for (var i = 0; i < keys.length; i++) {
-        if (online.players[keys[i]] && typeof online.players[keys[i]] === 'object') count++;
-      }
-      online.playerCount = count;
-      renderOnlineCount();
-      if (playersModal.classList.contains('show')) renderPlayersList();
-    }, function (err) {
-      console.warn('Onlayn ro‘yxat xatosi:', err);
-    });
-
-    online.incomingRef = firebaseDb.ref('invites/' + uid);
-    online.incomingHandler = function (snap) {
-      online.invitesMap = snap.val() || {};
-      processIncomingInvites();
-    };
-    online.incomingRef.on('value', online.incomingHandler, function (err) {
-      console.warn('Takliflar xatosi:', err);
-    });
-
-    online.matchRef = firebaseDb.ref('matches/' + uid);
-    online.matchHandler = function (snap) {
-      var m = snap.val();
-      if (!m || !m.gameId || !m.color) return;
-      if (!online.searching || online.enteringGame) return;
-      if (m.ts && Number(m.ts) < online.searchStartedAt - 1000) {
-        firebaseDb.ref('matches/' + uid).remove().catch(function () {});
-        return;
-      }
-      online.enteringGame = true;
-      firebaseDb.ref('matches/' + uid).remove().catch(function () {});
-      enterOnlineGame(m.gameId, m.color === 'white' ? C.WHITE : C.BLACK, m.opponentUid, m.opponentName);
-    };
-    online.matchRef.on('value', online.matchHandler, function (err) {
-      console.warn('Match xatosi:', err);
-    });
-  }
-
-  function handleOnlineDisconnect() {
-    online.connected = false;
-    if (online.searching) {
-      leaveQueueAndMatches();
-      closeModalIfOpen(searchModal);
-      showOnlineError('Internet aloqasi uzildi', 'Internet aloqasi uzildi. Raqib qidirish to‘xtatildi. Iltimos, internetni tekshirib, qayta urinib ko‘ring.', 'Tushunarli', 'close', 'connection');
-      return;
-    }
-    if (state.gameActive && state.mode === 'online' && !state.result.over) {
-      online.connectionLost = true;
-      updateUI();
-      showOnlineError('Internet aloqasi uzildi', 'Internet aloqasi uzildi. Iltimos, internetni tekshirib, qayta urinib ko‘ring yoki bosh menyuga qayting.', 'Bosh menyuga qaytish', 'home', 'connection');
-      return;
-    }
-    if (onlineConfigured) showToast('Internet aloqasi uzildi.', 1800);
-  }
-
-  function withOnlineReady(callback) {
-    var cfgState = onlineConfigState();
-    if (cfgState !== 'ready') {
-      showOnlineNotConfigured();
-      return;
-    }
-    if (!nickname) {
-      openNicknameModal(true);
-      return;
-    }
-    if (!onlineConfigured) initOnlineConnection();
-    if (!onlineConfigured) {
-      showOnlineNotConfigured();
-      return;
-    }
-    if (online.connected) {
-      callback();
-      return;
-    }
-    pendingOnlineAction = callback;
-    clearTimeout(pendingOnlineActionTimer);
-    showToast('Onlayn xizmatga ulanmoqda…', 1500);
-    pendingOnlineActionTimer = window.setTimeout(function () {
-      if (pendingOnlineAction === callback && !online.connected) {
-        pendingOnlineAction = null;
-        showOnlineNotConfigured();
-      }
-    }, 4000);
-  }
-
-  /* --------------------------- Tasodifiy raqib --------------------------- */
-
-  function resetSearchUI() {
-    $('searchFallback').hidden = true;
-    $('searchAnim').hidden = false;
-    $('searchTitle').textContent = 'Raqib qidirilmoqda...';
-    $('searchSub').textContent = 'Sizni navbatga qo‘ydik. Kimdir qo‘shilishi bilan o‘yin avtomatik boshlanadi.';
-    $('searchCancelBtn').hidden = false;
-  }
-
-  function showSearchFallback() {
-    $('searchAnim').hidden = true;
-    $('searchTitle').textContent = 'Raqib topilmadi';
-    $('searchSub').textContent = '15 soniya ichida hech kim qo‘shilmadi. Bot bilan mashq qilishingiz yoki qayta qidirishingiz mumkin.';
-    $('searchFallback').hidden = false;
-    $('searchCancelBtn').hidden = false;
-  }
-
-  function startRandomSearch() {
-    withOnlineReady(beginRandomSearch);
-  }
-
-  function beginRandomSearch() {
-    if (!onlineConfigured || !firebaseDb || !online.connected) return;
-    if (state.gameActive && state.mode === 'online') return;
-    if (online.enteringGame) return;
-    if (online.pendingInvite) cancelPendingInvite(true);
-    closeModalIfOpen(playersModal);
-    closeModalIfOpen(inviteModal);
-    resetSearchUI();
-    openModal(searchModal);
-    SoundFX.unlock();
-    haptic('select');
-    if (online.searching) return;
-    online.searchToken++;
-    online.searching = true;
-    online.searchStartedAt = Date.now();
-    firebaseDb.ref('matches/' + online.uid).remove().catch(function () {});
-    refreshPresence();
-    clearTimeout(online.searchTimer);
-    online.searchTimer = window.setTimeout(function () {
-      if (!online.searching) return;
-      leaveQueueAndMatches();
-      showSearchFallback();
-      haptic('warning');
-    }, PAIR_TIMEOUT_MS);
-    joinRandomQueue();
-  }
-
-  function joinRandomQueue() {
-    if (!firebaseDb) return;
-    var searchToken = online.searchToken;
-    var queueRef = firebaseDb.ref('queue');
-    var matchedOpp = null;
-    queueRef.transaction(function (q) {
-      q = (q && typeof q === 'object') ? q : {};
-      matchedOpp = null;
-      var nowTs = Date.now();
-      Object.keys(q).forEach(function (k) {
-        if (k === online.uid) return;
-        var entry = q[k];
-        var ts = entry && typeof entry === 'object' ? Number(entry.joinedAt) || 0 : 0;
-        if (!entry || typeof entry !== 'object' || !entry.name || (ts && nowTs - ts > 10 * 60 * 1000)) {
-          delete q[k];
-        }
-      });
-      var keys = Object.keys(q).filter(function (k) {
-        return k !== online.uid && q[k] && typeof q[k] === 'object' && q[k].name;
-      });
-      if (keys.length) {
-        if (q[online.uid]) delete q[online.uid];
-        keys.sort(function (a, b) {
-          var ta = Number(q[a].joinedAt) || 0;
-          var tb = Number(q[b].joinedAt) || 0;
-          return ta - tb || (a < b ? -1 : 1);
-        });
-        var oppKey = keys[0];
-        matchedOpp = {
-          uid: oppKey,
-          name: String(q[oppKey].name),
-          timer: q[oppKey].timer || 'unlimited'
-        };
-        delete q[oppKey];
-        return Object.keys(q).length ? q : null;
-      }
-      q[online.uid] = {
-        uid: online.uid,
-        name: nickname,
-        timer: prefs.timer,
-        joinedAt: Date.now()
-      };
-      return q;
-    }, function (error, committed) {
-      if (!online.searching) return;
-      if (error) {
-        console.warn('Navbat xatosi:', error);
-        leaveQueueAndMatches();
-        closeModalIfOpen(searchModal);
-        showOnlineError('Navbatga qo‘shilib bo‘lmadi', 'Onlayn navbatga qo‘shilib bo‘lmadi. Internetni tekshirib, qayta urinib ko‘ring.', 'Tushunarli', 'close', 'connection');
-        return;
-      }
-      if (!committed) return;
-      if (matchedOpp) createRandomMatch(matchedOpp, searchToken);
-    });
-  }
-
-  function buildInitialGame(cfg) {
-    var seconds = typeof cfg.seconds === 'number' ? cfg.seconds : 0;
-    return {
-      whiteUid: cfg.whiteUid,
-      whiteName: String(cfg.whiteName || 'O‘yinchi').slice(0, 24),
-      blackUid: cfg.blackUid,
-      blackName: String(cfg.blackName || 'O‘yinchi').slice(0, 24),
-      board: Array.prototype.slice.call(C.createInitialBoard()),
-      turn: C.WHITE,
-      seq: 0,
-      status: 'active',
-      lastMove: null,
-      timerSeconds: seconds,
-      createdAt: Date.now(),
-      updatedAt: Date.now()
-    };
-  }
-
-  function createRandomMatch(opp, token) {
-    if (!firebaseDb) return;
-    var uid = online.uid;
-    var gameId = makeGameId('r', opp.uid, uid);
-    var game = buildInitialGame({
-      whiteUid: opp.uid,
-      whiteName: opp.name,
-      blackUid: uid,
-      blackName: nickname,
-      seconds: timerSecondsFromPref(opp.timer)
-    });
-    var ts = Date.now();
-    var updates = {};
-    updates['games/' + gameId] = game;
-    updates['matches/' + opp.uid] = {
-      gameId: gameId, color: 'white', opponentUid: uid, opponentName: nickname, ts: ts
-    };
-    updates['matches/' + uid] = {
-      gameId: gameId, color: 'black', opponentUid: opp.uid, opponentName: opp.name, ts: ts
-    };
-    firebaseDb.ref().update(updates).then(function () {
-      var cancelled = token !== online.searchToken && !online.enteringGame
-        && !(online.activeGame && state.mode === 'online');
-      if (!cancelled) return;
-      var cleanup = {};
-      cleanup['games/' + gameId] = null;
-      cleanup['matches/' + opp.uid] = null;
-      cleanup['matches/' + uid] = null;
-      firebaseDb.ref().update(cleanup).catch(function () {});
-    }).catch(function (err) {
-      console.warn('O‘yin yaratish xatosi:', err);
-      leaveQueueAndMatches();
-      closeModalIfOpen(searchModal);
-      showOnlineError('O‘yin yaratilmadi', 'Onlayn o‘yin yaratilmadi. Internetni tekshirib, qayta urinib ko‘ring.', 'Tushunarli', 'close', 'connection');
-    });
-  }
-
-  function leaveQueueAndMatches() {
-    clearTimeout(online.searchTimer);
-    online.searchTimer = null;
-    online.searching = false;
-    online.enteringGame = false;
-    if (onlineConfigured && firebaseDb && online.uid) {
-      firebaseDb.ref('queue/' + online.uid).remove().catch(function () {});
-      firebaseDb.ref('matches/' + online.uid).remove().catch(function () {});
-    }
-    refreshPresence();
-  }
-
-  function cancelOnlineSearch() {
-    var wasSearching = online.searching;
-    online.searchToken++;
-    leaveQueueAndMatches();
-    closeModalIfOpen(searchModal);
-    if (wasSearching) {
-      showToast('Raqib qidirish bekor qilindi.', 1300);
-      haptic('select');
-    }
-  }
-
-  /* --------------------------- O‘yin sinxronizatsiyasi --------------------------- */
-
-  function normalizeLastMove(lm) {
-    if (!lm || typeof lm !== 'object') return null;
-    var from = Number(lm.from);
-    var to = Number(lm.to);
-    var path = Array.isArray(lm.path) ? lm.path.map(Number) : [from, to];
-    var captures = Array.isArray(lm.captures) ? lm.captures.map(Number) : [];
-    return {
-      from: from,
-      to: to,
-      path: path,
-      captures: captures,
-      isCapture: !!lm.isCapture,
-      promote: !!lm.promote
-    };
-  }
-
-  function normalizeOnlineResult(r) {
-    var winner = r && r.winner !== undefined ? Number(r.winner) : 0;
-    if (winner !== C.WHITE && winner !== C.BLACK) winner = 0;
-    return {
-      over: true,
-      winner: winner,
-      draw: winner === 0 || !!(r && r.draw),
-      reason: (r && r.reason) || 'finished'
-    };
-  }
-
-  function boardFromArray(arr) {
-    var b = new Int8Array(64);
-    if (Array.isArray(arr)) {
-      for (var i = 0; i < 64; i++) b[i] = Number(arr[i]) || 0;
-    } else if (arr && typeof arr === 'object') {
-      for (var k in arr) {
-        if (!Object.prototype.hasOwnProperty.call(arr, k)) continue;
-        var idx = Number(k);
-        if (idx >= 0 && idx < 64) b[idx] = Number(arr[k]) || 0;
-      }
-    }
-    return b;
-  }
-
-  function applySnapshotBoard(data) {
-    if (!data) return;
-    if (data.board) state.board = boardFromArray(data.board);
-    if (data.turn === C.WHITE || data.turn === C.BLACK) state.turn = data.turn;
-    state.lastMove = normalizeLastMove(data.lastMove);
-    state.repetitionKey = C.positionKey(state.board, state.turn);
-  }
-
-  function resyncOnlineFromSnapshot(data) {
-    if (!data || !state.gameActive || state.mode !== 'online') return;
-    if (data.status === 'finished' || (data.result && data.result.over)) {
-      adoptTerminalSnapshot(data);
-      return;
-    }
-    applySnapshotBoard(data);
-    state.onlineSeq = Number(data.seq) || 0;
-    state.moveCount = state.onlineSeq;
-    state.selected = null;
-    state.selectedMoves = [];
-    state.hintMove = null;
-    state.counters = zeroCounters();
-    state.repetitions = {};
-    state.repetitionKey = C.positionKey(state.board, state.turn);
-    state.repetitions[state.repetitionKey] = 1;
-    state.legalMoves = C.generateMoves(state.board, state.turn);
-    state.result = computeResult();
-    if (typeof data.whiteMs === 'number' && typeof data.blackMs === 'number') {
-      state.clock.whiteMs = data.whiteMs;
-      state.clock.blackMs = data.blackMs;
-    }
-    state.clock.lastTs = Date.now();
-    updateUI();
-    if (state.result.over) {
-      state.resultRecorded = false;
-      finishGameIfNeeded();
-    }
-  }
-
-  function adoptTerminalSnapshot(data) {
-    if (!data || !state.gameActive || state.mode !== 'online') return;
-    if (state.result.over) return;
-    applySnapshotBoard(data);
-    state.onlineSeq = Math.max(state.onlineSeq, Number(data.seq) || 0);
-    state.moveCount = Math.max(state.moveCount, Number(data.seq) || 0);
-    state.result = normalizeOnlineResult(data.result || {});
-    state.legalMoves = [];
-    state.selected = null;
-    state.selectedMoves = [];
-    state.hintMove = null;
-    if (modalStack.indexOf(choiceModal) !== -1) closeChoiceModal();
-    online.applyingRemoteFinish = true;
-    updateUI();
-    finishGameIfNeeded();
-    updateChrome();
-    online.applyingRemoteFinish = false;
-  }
-
-  function processOnlineSnapshot(data) {
-    if (!data || !state.gameActive || state.mode !== 'online') return;
-    if (data.status === 'finished' || (data.result && data.result.over)) {
-      adoptTerminalSnapshot(data);
-      return;
-    }
-    var seq = Number(data.seq) || 0;
-    if (seq <= state.onlineSeq) return;
-
-    if (typeof data.whiteMs === 'number' && typeof data.blackMs === 'number') {
-      state.clock.whiteMs = data.whiteMs;
-      state.clock.blackMs = data.blackMs;
-      state.clock.lastTs = Date.now();
-      updateClocks();
-    }
-
-    if (seq === state.onlineSeq + 1 && data.lastMove) {
-      var matched = findLegalMove(normalizeLastMove(data.lastMove));
-      if (matched && state.turn !== state.mySide) {
-        performMove(matched, { remote: true, seq: seq });
-        return;
-      }
-    }
-    resyncOnlineFromSnapshot(data);
-  }
-
-  function onOnlineGameValue(data) {
-    if (!state.gameActive || state.mode !== 'online' || !online.gameRef) return;
-    if (!data || typeof data !== 'object') {
-      if (!state.result.over) {
-        showToast('O‘yin xonasi yopildi.', 1900);
-        goHome();
-      }
-      return;
-    }
-    online.latestGameData = data;
-    drainOnlineQueue();
-  }
-
-  function drainOnlineQueue() {
-    if (!state.gameActive || state.mode !== 'online') {
-      online.latestGameData = null;
-      return;
-    }
-    if (state.animating) return;
-    var data = online.latestGameData;
-    if (!data) return;
-    online.latestGameData = null;
-    processOnlineSnapshot(data);
-  }
-
-  function serializeLastMove(lm) {
-    if (!lm) return null;
-    return {
-      from: lm.from,
-      to: lm.to,
-      path: lm.path.slice(),
-      captures: lm.captures.slice(),
-      isCapture: !!lm.isCapture,
-      promote: !!lm.promote
-    };
-  }
-
-  function currentResultPayload() {
-    if (!state.result.over) return null;
-    return {
-      winner: state.result.winner,
-      draw: !!state.result.draw,
-      reason: state.result.reason || 'finished'
-    };
-  }
-
-  function pushOnlineSnapshot() {
-    if (!onlineConfigured || !firebaseDb || !online.activeGame || !state.onlineGameId || state.mode !== 'online') return;
-    var payload = {
-      board: Array.prototype.slice.call(state.board),
-      turn: state.turn,
-      seq: state.onlineSeq,
-      lastMove: serializeLastMove(state.lastMove),
-      status: state.result.over ? 'finished' : 'active',
-      result: currentResultPayload(),
-      whiteMs: Math.round(state.clock.whiteMs || 0),
-      blackMs: Math.round(state.clock.blackMs || 0),
-      updatedAt: Date.now()
-    };
-    firebaseDb.ref('games/' + state.onlineGameId).update(payload).catch(function (err) {
-      console.warn('Onlayn yurish yuborilmadi:', err);
-      showToast('Yurish raqibga yuborilmadi. Internetni tekshiring.', 2000);
-    });
-  }
-
-  function broadcastOnlineFinished() {
-    if (!onlineConfigured || !firebaseDb || !online.activeGame || !state.onlineGameId || state.mode !== 'online') return;
-    firebaseDb.ref('games/' + state.onlineGameId).update({
-      status: 'finished',
-      result: currentResultPayload() || { winner: 0, draw: true, reason: 'finished' },
-      whiteMs: Math.round(state.clock.whiteMs || 0),
-      blackMs: Math.round(state.clock.blackMs || 0),
-      updatedAt: Date.now()
-    }).catch(function (err) {
-      console.warn('Natija yuborilmadi:', err);
-    });
-  }
-
-  function attachOnlineGameListeners(gameId, oppUid) {
-    online.gameRef = firebaseDb.ref('games/' + gameId);
-    online.gameHandler = function (snap) { onOnlineGameValue(snap.val()); };
-    online.gameRef.on('value', online.gameHandler, function (err) {
-      console.warn('O‘yin sinxronizatsiya xatosi:', err);
-    });
-    if (oppUid) {
-      online.oppPresenceRef = firebaseDb.ref('online/' + oppUid);
-      online.oppPresenceHandler = function (snap) { onOpponentPresence(snap.val()); };
-      online.oppPresenceRef.on('value', online.oppPresenceHandler, function (err) {
-        console.warn('Raqib holati xatosi:', err);
-      });
-    }
-  }
-
-  function detachOnlineGameListeners() {
-    if (online.gameRef && online.gameHandler) {
-      try { online.gameRef.off('value', online.gameHandler); } catch (e) {}
-    }
-    online.gameRef = null;
-    online.gameHandler = null;
-    if (online.oppPresenceRef && online.oppPresenceHandler) {
-      try { online.oppPresenceRef.off('value', online.oppPresenceHandler); } catch (e) {}
-    }
-    online.oppPresenceRef = null;
-    online.oppPresenceHandler = null;
-    clearTimeout(online.oppGoneTimer);
-    online.oppGoneTimer = null;
-    online.latestGameData = null;
-    online.activeGame = false;
-    online.connectionLost = false;
-  }
-
-  function onOpponentPresence(val) {
-    if (!state.gameActive || state.mode !== 'online' || state.result.over) return;
-    if (val && typeof val === 'object') {
-      if (online.oppGoneTimer) {
-        clearTimeout(online.oppGoneTimer);
-        online.oppGoneTimer = null;
-      }
-      var oppName = val.name ? String(val.name).trim() : '';
-      if (oppName && state.names) {
-        var key = state.mySide === C.WHITE ? 'black' : 'white';
-        if (state.names[key] !== oppName) {
-          state.names[key] = oppName;
-          updateChrome();
-        }
-      }
-      return;
-    }
-    if (online.oppGoneTimer) return;
-    online.oppGoneTimer = window.setTimeout(function () {
-      online.oppGoneTimer = null;
-      if (!state.gameActive || state.mode !== 'online' || state.result.over) return;
-      state.result = { over: true, winner: state.mySide, draw: false, reason: 'disconnect' };
-      state.legalMoves = [];
-      state.selected = null;
-      state.selectedMoves = [];
-      state.hintMove = null;
-      if (modalStack.indexOf(choiceModal) !== -1) closeChoiceModal();
-      updateUI();
-      finishGameIfNeeded();
-      updateChrome();
-      showToast('Raqib o‘yindan chiqdi.', 2200);
-    }, PRESENCE_GRACE_MS);
-  }
-
-  function enterOnlineGame(gameId, mySide, oppUid, oppName, prefetchedData) {
-    if (!firebaseDb || !gameId) {
-      online.enteringGame = false;
-      return;
-    }
-    clearTimeout(online.searchTimer);
-    online.searchTimer = null;
-    online.searching = false;
-    closeModalIfOpen(searchModal);
-    closeModalIfOpen(playersModal);
-    closeModalIfOpen(inviteModal);
-    closeModalIfOpen(onlineErrorModal);
-
-    var proceed = function (data) {
-      if (!data || typeof data !== 'object') {
-        online.enteringGame = false;
-        showToast('O‘yin xonasi topilmadi. Qayta urinib ko‘ring.', 2000);
-        refreshPresence();
-        return;
-      }
-      detachOnlineGameListeners();
-      online.enteringGame = false;
-      online.activeGame = true;
-      online.connectionLost = false;
-      online.latestGameData = null;
-      online.applyingRemoteFinish = false;
-      beginGame('online', {
-        mySide: mySide,
-        names: {
-          white: data.whiteName || '1-o‘yinchi',
-          black: data.blackName || '2-o‘yinchi'
-        },
-        gameId: gameId,
-        seq: Number(data.seq) || 0,
-        timerSeconds: Number(data.timerSeconds) || 0,
-        opponentUid: oppUid,
-        opponentName: oppName || (mySide === C.WHITE ? data.blackName : data.whiteName)
-      });
-      if ((Number(data.seq) || 0) > 0 || data.status === 'finished' || (data.result && data.result.over)) {
-        resyncOnlineFromSnapshot(data);
-      }
-      attachOnlineGameListeners(gameId, oppUid);
-      refreshPresence();
-      showToast('Onlayn o‘yin boshlandi! Siz ' + (mySide === C.WHITE ? 'oq' : 'qora') + ' donalardasiz.', 1900);
-      haptic('success');
-      SoundFX.select();
-    };
-
-    if (prefetchedData) {
-      proceed(prefetchedData);
-      return;
-    }
-    firebaseDb.ref('games/' + gameId).once('value').then(function (snap) {
-      proceed(snap.val());
-    }).catch(function (err) {
-      console.warn('O‘yin ma’lumotini olish xatosi:', err);
-      online.enteringGame = false;
-      online.searching = false;
-      clearTimeout(online.searchTimer);
-      showToast('O‘yin ma’lumotini olib bo‘lmadi. Internetni tekshiring.', 2200);
-      refreshPresence();
-    });
-  }
-
-  function leaveOnlineForHome() {
-    if (online.pendingInvite) cancelPendingInvite(true);
-    online.incomingInvite = null;
-    clearTimeout(online.searchTimer);
-    online.searchTimer = null;
-    online.searching = false;
-    online.enteringGame = false;
-    if (onlineConfigured && firebaseDb && online.uid) {
-      firebaseDb.ref('queue/' + online.uid).remove().catch(function () {});
-      firebaseDb.ref('matches/' + online.uid).remove().catch(function () {});
-      if (online.activeGame && state.mode === 'online' && state.gameActive && !state.result.over && state.onlineGameId) {
-        firebaseDb.ref('games/' + state.onlineGameId).update({
-          status: 'finished',
-          result: { winner: -state.mySide, draw: false, reason: 'left' },
-          updatedAt: Date.now()
-        }).catch(function () {});
-      }
-    }
-    detachOnlineGameListeners();
-    state.onlineGameId = '';
-    state.onlineSeq = 0;
-    refreshPresence();
-  }
-
-  /* --------------------------- Nikneym bilan topish --------------------------- */
-
-  function openPlayersModal() {
-    withOnlineReady(function () {
-      $('playerSearchInput').value = '';
-      renderPlayersList();
-      openModal(playersModal);
-      haptic('select');
-      SoundFX.select();
-    });
-  }
-
-  function renderPlayersList() {
-    var list = $('playersList');
-    if (!list) return;
-    $('playersSpinner').hidden = true;
-    var wrap = $('playersStatusWrap');
-    wrap.classList.remove('ok', 'error');
-
-    if (!onlineConfigured) {
-      list.innerHTML = '';
-      $('playersStatus').textContent = onlineConfigState() === 'unconfigured' ? ONLINE_NOT_READY_TEXT : 'Onlayn xizmatga ulanib bo‘lmadi.';
-      return;
-    }
-
-    if (!online.playersLoaded) {
-      list.innerHTML = '';
-      $('playersSpinner').hidden = false;
-      $('playersStatus').textContent = 'Onlayn o‘yinchilar yuklanmoqda…';
-      return;
-    }
-
-    var query = String($('playerSearchInput').value || '').trim().toLowerCase();
-    var entries = [];
-    var players = online.players || {};
-    Object.keys(players).forEach(function (uid) {
-      var p = players[uid];
-      if (!p || typeof p !== 'object') return;
-      var name = String(p.name || 'O‘yinchi').trim() || 'O‘yinchi';
-      entries.push({
-        uid: uid,
-        name: name,
-        status: p.status === 'free' ? 'free' : 'busy',
-        isSelf: uid === online.uid
-      });
-    });
-    entries.sort(function (a, b) {
-      if (a.isSelf !== b.isSelf) return a.isSelf ? -1 : 1;
-      if (a.status !== b.status) return a.status === 'free' ? -1 : 1;
-      return a.name.localeCompare(b.name, 'uz');
-    });
-
-    $('playersStatus').textContent = entries.length <= 1
-      ? 'Hozircha boshqa onlayn o‘yinchi yo‘q. Do‘stingiz ham shu havolani ochsin.'
-      : 'Onlayn: ' + entries.length + ' ta o‘yinchi';
-
-    var filtered = entries.filter(function (e) {
-      return !query || e.name.toLowerCase().indexOf(query) !== -1;
-    });
-
-    list.innerHTML = '';
-    if (!filtered.length) {
-      var empty = document.createElement('p');
-      empty.className = 'players-empty';
-      empty.textContent = query ? 'Bu nikneym bo‘yicha o‘yinchi topilmadi.' : 'Hozircha onlayn o‘yinchi yo‘q.';
-      list.appendChild(empty);
-      return;
-    }
-
-    filtered.forEach(function (entry) {
-      var row = document.createElement('div');
-      row.className = 'player-row ' + entry.status + (entry.isSelf ? ' self' : '');
-      row.dataset.uid = entry.uid;
-
-      var av = document.createElement('span');
-      av.className = 'player-avatar';
-      av.setAttribute('aria-hidden', 'true');
-      av.textContent = entry.name.charAt(0).toUpperCase() || 'O';
-
-      var meta = document.createElement('span');
-      meta.className = 'player-meta';
-      var strong = document.createElement('strong');
-      strong.textContent = entry.name + (entry.isSelf ? ' (siz)' : '');
-      var st = document.createElement('span');
-      st.className = 'player-status';
-      st.textContent = entry.isSelf ? 'Siz' : (entry.status === 'free' ? 'Bo‘sh' : 'O‘yinda');
-      meta.appendChild(strong);
-      meta.appendChild(st);
-
-      row.appendChild(av);
-      row.appendChild(meta);
-
-      if (!entry.isSelf) {
-        var btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'btn btn-primary';
-        var pendingThis = online.pendingInvite && online.pendingInvite.targetUid === entry.uid;
-        btn.textContent = pendingThis ? 'Kutilmoqda…' : 'Chaqirish';
-        btn.disabled = entry.status !== 'free' || !!online.pendingInvite || online.searching;
-        btn.dataset.inviteUid = entry.uid;
-        row.appendChild(btn);
-      }
-
-      list.appendChild(row);
-    });
-  }
-
-  function cleanupPendingInvite(pending, removeNode) {
-    if (!pending) return;
-    if (online.pendingInvite === pending) online.pendingInvite = null;
-    clearTimeout(pending.timer);
-    if (pending.ref) {
-      if (pending.handler) {
-        try { pending.ref.off('value', pending.handler); } catch (e) {}
-      }
-      if (removeNode) {
-        try { pending.ref.remove().catch(function () {}); } catch (e) {}
-      }
-    }
-    if (playersModal.classList.contains('show')) renderPlayersList();
-  }
-
-  function cancelPendingInvite(silent) {
-    var pending = online.pendingInvite;
-    if (!pending) return;
-    cleanupPendingInvite(pending, true);
-    if (!silent) showToast('Taklif bekor qilindi.', 1300);
-  }
-
-  function sendInvite(targetUid) {
-    if (!onlineConfigured || !online.connected) {
-      showOnlineNotConfigured();
-      return;
-    }
-    if (online.pendingInvite) {
-      showToast('Avvalgi taklifga javob kutilmoqda.', 1600);
-      return;
-    }
-    if (online.searching) {
-      showToast('Avval raqib qidirishni bekor qiling.', 1600);
-      return;
-    }
-    var target = online.players[targetUid];
-    if (!target || typeof target !== 'object') {
-      showToast('Bu o‘yinchi endi onlayn emas.', 1700);
-      renderPlayersList();
-      return;
-    }
-    if (targetUid === online.uid) return;
-    if (target.status !== 'free') {
-      showToast('Bu o‘yinchi hozir o‘yinda.', 1600);
-      renderPlayersList();
-      return;
-    }
-
-    var targetName = String(target.name || 'O‘yinchi');
-    var ref = firebaseDb.ref('invites/' + targetUid + '/' + online.uid);
-    var pending = {
-      targetUid: targetUid,
-      targetName: targetName,
-      ref: ref,
-      handler: null,
-      timer: null
-    };
-    online.pendingInvite = pending;
-    ref.onDisconnect().remove();
-    var payload = {
-      fromUid: online.uid,
-      fromName: nickname,
-      timerSeconds: timerSecondsFromPref(prefs.timer),
-      ts: Date.now(),
-      status: 'pending'
-    };
-    renderPlayersList();
-
-    ref.set(payload).then(function () {
-      if (online.pendingInvite !== pending) return;
-      pending.handler = function (snap) {
-        if (online.pendingInvite !== pending) return;
-        var d = snap.val();
-        if (!d) {
-          cleanupPendingInvite(pending, false);
-          showToast(pending.targetName + ' javob bermadi.', 1600);
-          return;
-        }
-        if (d.status === 'accepted' && d.gameId) {
-          var targetUidNow = pending.targetUid;
-          var targetNameNow = pending.targetName;
-          cleanupPendingInvite(pending, true);
-          closeModalIfOpen(playersModal);
-          online.enteringGame = true;
-          enterOnlineGame(d.gameId, C.WHITE, targetUidNow, targetNameNow);
-          return;
-        }
-        if (d.status === 'declined') {
-          var nameNow = pending.targetName;
-          cleanupPendingInvite(pending, true);
-          showToast(nameNow + ' taklifni rad etdi.', 1800);
-          renderPlayersList();
-        }
-      };
-      ref.on('value', pending.handler, function (err) {
-        console.warn('Taklif javobi xatosi:', err);
-      });
-      pending.timer = window.setTimeout(function () {
-        if (online.pendingInvite !== pending) return;
-        var nameNow = pending.targetName;
-        cleanupPendingInvite(pending, true);
-        showToast(nameNow + ' javob bermadi.', 1800);
-      }, INVITE_TIMEOUT_MS);
-      showToast('Taklif yuborildi. Javob kutilmoqda...', 1700);
-      haptic('select');
-      SoundFX.select();
-    }).catch(function (err) {
-      console.warn('Taklif yuborish xatosi:', err);
-      cleanupPendingInvite(pending, true);
-      showOnlineError('Taklif yuborilmadi', 'Taklif yuborilmadi. Internetni tekshirib, qayta urinib ko‘ring.', 'Tushunarli', 'close', 'connection');
-    });
-  }
-
-  function autoDeclineInvite(fromUid) {
-    if (!onlineConfigured || !firebaseDb || !online.connected) return;
-    firebaseDb.ref('invites/' + online.uid + '/' + fromUid).update({ status: 'declined', declinedAt: Date.now() }).catch(function () {});
-  }
-
-  function processIncomingInvites() {
-    var map = online.invitesMap || {};
-    var pendingList = [];
-    Object.keys(map).forEach(function (fromUid) {
-      var inv = map[fromUid];
-      if (!inv || typeof inv !== 'object') return;
-      if (fromUid === online.uid || inv.status !== 'pending') return;
-      pendingList.push({
-        fromUid: fromUid,
-        fromName: String(inv.fromName || 'O‘yinchi'),
-        timerSeconds: Number(inv.timerSeconds) || 0,
-        ts: Number(inv.ts) || 0
-      });
-    });
-    pendingList.sort(function (a, b) {
-      return a.ts - b.ts || (a.fromUid < b.fromUid ? -1 : 1);
-    });
-    pendingList = pendingList.filter(function (p) {
-      if (p.ts && Date.now() - p.ts > 60000) {
-        autoDeclineInvite(p.fromUid);
-        return false;
-      }
-      return true;
-    });
-
-    var busyWithOnline = online.searching || online.enteringGame || (state.gameActive && state.mode === 'online');
-    if (busyWithOnline) {
-      pendingList.forEach(function (p) { autoDeclineInvite(p.fromUid); });
-      if (online.incomingInvite) {
-        online.incomingInvite = null;
-        closeModalIfOpen(inviteModal);
-      }
-      return;
-    }
-
-    if (online.incomingInvite) {
-      var stillPending = pendingList.some(function (p) {
-        return p.fromUid === online.incomingInvite.fromUid;
-      });
-      if (stillPending) return;
-      online.incomingInvite = null;
-      closeModalIfOpen(inviteModal);
-    }
-
-    if (!pendingList.length) return;
-    var next = pendingList[0];
-    online.incomingInvite = next;
-    $('inviteFromName').textContent = next.fromName;
-    openModal(inviteModal);
-    haptic('select');
-    SoundFX.select();
-  }
-
-  function acceptInvite() {
-    var inv = online.incomingInvite;
-    if (!inv) return;
-    if (!onlineConfigured || !online.connected) {
-      showOnlineNotConfigured();
-      return;
-    }
-    var fromUid = inv.fromUid;
-    var fromName = inv.fromName;
-    online.incomingInvite = null;
-    closeModalIfOpen(inviteModal);
-    if (state.gameActive && state.mode === 'online') return;
-
-    var gameId = makeGameId('c', fromUid, online.uid);
-    var game = buildInitialGame({
-      whiteUid: fromUid,
-      whiteName: fromName,
-      blackUid: online.uid,
-      blackName: nickname,
-      seconds: inv.timerSeconds
-    });
-    online.enteringGame = true;
-    var inviteRef = firebaseDb.ref('invites/' + online.uid + '/' + fromUid);
-    firebaseDb.ref('games/' + gameId).set(game).then(function () {
-      return new Promise(function (resolve, reject) {
-        inviteRef.transaction(function (cur) {
-          if (!cur || typeof cur !== 'object' || cur.status !== 'pending') return;
-          return {
-            fromUid: cur.fromUid || fromUid,
-            fromName: cur.fromName || fromName,
-            timerSeconds: cur.timerSeconds || inv.timerSeconds,
-            status: 'accepted',
-            gameId: gameId,
-            acceptedAt: Date.now()
-          };
-        }, function (err, committed) {
-          if (err) reject(err);
-          else resolve(!!committed);
-        });
-      });
-    }).then(function (committed) {
-      if (!committed) {
-        online.enteringGame = false;
-        if (firebaseDb) firebaseDb.ref('games/' + gameId).remove().catch(function () {});
-        showToast('Taklif allaqachon bekor qilingan.', 1900);
-        refreshPresence();
-        processIncomingInvites();
-        return;
-      }
-      enterOnlineGame(gameId, C.BLACK, fromUid, fromName, game);
-    }).catch(function (err) {
-      console.warn('Taklifni qabul qilish xatosi:', err);
-      online.enteringGame = false;
-      if (firebaseDb) firebaseDb.ref('games/' + gameId).remove().catch(function () {});
-      showOnlineError('O‘yin boshlanmadi', 'Taklifni qabul qilib bo‘lmadi. Internetni tekshirib, qayta urinib ko‘ring.', 'Tushunarli', 'close', 'connection');
-      processIncomingInvites();
-    });
-    haptic('light');
-    SoundFX.select();
-  }
-
-  function declineInvite() {
-    var inv = online.incomingInvite;
-    if (!inv) {
-      closeModalIfOpen(inviteModal);
-      return;
-    }
-    online.incomingInvite = null;
-    closeModalIfOpen(inviteModal);
-    if (onlineConfigured && firebaseDb && online.connected) {
-      firebaseDb.ref('invites/' + online.uid + '/' + inv.fromUid).update({ status: 'declined', declinedAt: Date.now() }).catch(function () {});
-    }
-    showToast('Taklif rad etildi.', 1300);
-    haptic('select');
-    SoundFX.select();
-  }
-
-  function handleOnlineErrorAction() {
-    var action = onlineErrorAction;
-    onlineErrorKind = '';
-    closeModalIfOpen(onlineErrorModal);
-    if (action === 'home') goHome();
+    closeModalIfOpen(resultModal);
+    beginGame();
   }
 
   /* ------------------------------ Sozlamalar oynasi ------------------------------ */
@@ -2960,7 +1462,7 @@
       SoundFX.unlock();
       haptic('light');
       closeModal(setupModal);
-      beginGame('bot');
+      beginGame();
     });
 
     $('setupClose').addEventListener('click', function () {
@@ -2971,32 +1473,12 @@
       if (event.target === setupModal) closeModal(setupModal);
     });
 
-    // Bosh ekran rejimlari
+    // Bosh ekran: robot bilan o‘ynash
     $('modeBotBtn').addEventListener('click', function () {
       SoundFX.unlock();
       haptic('select');
       SoundFX.select();
       openSetup();
-    });
-
-    $('modeRandomBtn').addEventListener('click', function () {
-      SoundFX.unlock();
-      haptic('select');
-      SoundFX.select();
-      startRandomSearch();
-    });
-
-    $('modeFindBtn').addEventListener('click', function () {
-      SoundFX.unlock();
-      haptic('select');
-      SoundFX.select();
-      openPlayersModal();
-    });
-
-    $('editNicknameBtn').addEventListener('click', function () {
-      SoundFX.unlock();
-      haptic('select');
-      openNicknameModal(false);
     });
 
     // Taymer tanlovi
@@ -3007,7 +1489,6 @@
       prefs.timer = btn.dataset.timer;
       savePrefs();
       syncHomeUI();
-      refreshPresence();
       haptic('select');
       SoundFX.unlock();
       SoundFX.select();
@@ -3039,13 +1520,8 @@
     $('resultAgainBtn').addEventListener('click', function () {
       SoundFX.unlock();
       haptic('light');
-      if (modalStack.indexOf(resultModal) !== -1) closeModal(resultModal);
-      if (state.mode === 'online') {
-        goHome();
-        window.setTimeout(function () { startRandomSearch(); }, 80);
-        return;
-      }
-      beginGame('bot');
+      closeModalIfOpen(resultModal);
+      beginGame();
     });
 
     $('resultShareBtn').addEventListener('click', shareResult);
@@ -3093,79 +1569,6 @@
       if (event.target === settingsModal) closeSettings();
     });
 
-    // Nikneym oynasi
-    $('nicknameSaveBtn').addEventListener('click', saveNicknameFromModal);
-    $('nicknameClose').addEventListener('click', function () {
-      if (nicknameFirstTime && !storedNickname) {
-        haptic('warning');
-        return;
-      }
-      if (nicknameFirstTime) saveNicknameFromModal();
-      else closeModal(nicknameModal);
-    });
-    $('nicknameInput').addEventListener('keydown', function (event) {
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        saveNicknameFromModal();
-      }
-    });
-    nicknameModal.addEventListener('click', function (event) {
-      if (event.target !== nicknameModal) return;
-      if (nicknameFirstTime && !storedNickname) return;
-      if (nicknameFirstTime) saveNicknameFromModal();
-      else closeModal(nicknameModal);
-    });
-
-    // Tasodifiy raqib qidirish oynasi
-    $('searchCancelBtn').addEventListener('click', cancelOnlineSearch);
-    $('searchRetryBtn').addEventListener('click', function () {
-      if (!onlineConfigured || !online.connected) {
-        showOnlineNotConfigured();
-        return;
-      }
-      haptic('select');
-      beginRandomSearch();
-    });
-    $('searchBotBtn').addEventListener('click', function () {
-      haptic('light');
-      leaveQueueAndMatches();
-      closeModalIfOpen(searchModal);
-      window.setTimeout(function () { openSetup(); }, 60);
-    });
-    searchModal.addEventListener('click', function (event) {
-      if (event.target === searchModal) cancelOnlineSearch();
-    });
-
-    // Onlayn o‘yinchilar ro‘yxati
-    $('playersClose').addEventListener('click', function () {
-      cancelPendingInvite(true);
-      closeModal(playersModal);
-    });
-    playersModal.addEventListener('click', function (event) {
-      if (event.target !== playersModal) return;
-      cancelPendingInvite(true);
-      closeModal(playersModal);
-    });
-    $('playerSearchInput').addEventListener('input', renderPlayersList);
-    $('playersList').addEventListener('click', function (event) {
-      var btn = event.target.closest('[data-invite-uid]');
-      if (!btn || btn.disabled) return;
-      SoundFX.unlock();
-      haptic('select');
-      SoundFX.select();
-      sendInvite(btn.dataset.inviteUid);
-    });
-
-    // Chaqiruv oynasi
-    $('inviteAcceptBtn').addEventListener('click', acceptInvite);
-    $('inviteDeclineBtn').addEventListener('click', declineInvite);
-
-    // Onlayn xato / aloqa oynasi
-    $('onlineErrorBtn').addEventListener('click', handleOnlineErrorAction);
-    onlineErrorModal.addEventListener('click', function (event) {
-      if (event.target === onlineErrorModal) handleOnlineErrorAction();
-    });
-
     // Escape
     document.addEventListener('keydown', function (event) {
       if (event.key === 'Escape') closeTopModal();
@@ -3184,7 +1587,6 @@
   initTelegram();
   initBoardDom();
   bindEvents();
-  initProfile();
   syncSoundUI();
   applyBoardTheme();
   syncHomeUI();
